@@ -238,6 +238,47 @@ test_that('score.hypotheses', {
 })
 
 
+test_that('score.hypotheses with non-finite covariate / eligible (issue #22)', {
+
+    ## a single Inf covariate (or an eligible of Inf) used to make the negative
+    ## binomial fail and then the Poisson fallback die with the opaque
+    ## 'NA/NaN/Inf in x' glm.fit error, so fish$score() could not run at all
+    set.seed(42)
+    n = 200
+    hnf = GRanges('1', IRanges(seq(1, by = 1000, length.out = n), width = 100))
+    values(hnf)$count = rpois(n, 3)
+    values(hnf)$eligible = 1000
+    values(hnf)$cov = rnorm(n)
+    values(hnf)$cov[c(5, 9)] = c(Inf, NaN)
+    values(hnf)$eligible[10] = Inf
+
+    snf = suppressWarnings(score.hypotheses(hnf, covariates = 'cov', verbose = FALSE))
+
+    ## every hypothesis is still returned, in input order
+    expect_equal(nrow(snf), n)
+    expect_equal(snf$count, values(hnf)$count)
+
+    ## the three unusable hypotheses have no predicted count, and are not called
+    ## significant instead of being scored as p = 0 off an Inf prediction
+    expect_true(all(is.na(snf$count.pred[c(5, 9, 10)])))
+    expect_true(all(is.na(snf$effectsize[c(5, 9, 10)])))
+    expect_equal(snf$p[c(5, 9, 10)], c(1, 1, 1))
+
+    ## the usable hypotheses are scored as before
+    expect_false(any(is.na(snf$count.pred[-c(5, 9, 10)])))
+    expect_true(all(snf$fdr[-c(5, 9, 10)] >= 0 & snf$fdr[-c(5, 9, 10)] <= 1))
+
+    ## a fit on all-finite data is unaffected by the screen: nothing is blanked
+    hok = hnf
+    values(hok)$cov[c(5, 9)] = 0
+    values(hok)$eligible[10] = 1000
+    sok = suppressWarnings(score.hypotheses(hok, covariates = 'cov', verbose = FALSE))
+    expect_false(any(is.na(sok$count.pred)))
+    expect_equal(nrow(sok), n)
+    expect_equal(sok$count, snf$count)
+})
+
+
 
 
 ## Covariate

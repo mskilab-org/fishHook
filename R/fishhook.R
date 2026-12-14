@@ -889,20 +889,31 @@ score.hypotheses = function(hypotheses, covariates = names(values(hypotheses)), 
 
     set.seed(seed) ## to ensure reproducibility
 
+    ## hypotheses that cannot enter the model (NA / non-finite count, eligible or
+    ## covariate), used below to blank out their fitted values
+    unusable = NULL
+
     if (is.null(model)){
 
       tdt = as.data.table(as.data.frame(values(hypotheses)[, c('count', 'eligible', covariates)]))
       tdt$eligible = ifelse(tdt$eligible ==0, NA, log(tdt$eligible))
 
+      ## glm and glm.nb reject Inf / NaN as well as NA, and do so with an opaque
+      ## "NA/NaN/Inf in 'x'" error (issue #22), so screen non-finite values too,
+      ## eg a covariate with an Inf in it or an eligible of Inf
+      model.cols = c('count', 'eligible', covariates)
+      num.cols = intersect(model.cols, names(tdt)[sapply(tdt, is.numeric)])
+      unusable = rowSums(is.na(tdt[, model.cols, with = FALSE]))>0 |
+          rowSums(!is.finite(as.matrix(tdt[, num.cols, with = FALSE])))>0
 
         if (subsample > nrow(tdt)){
             subsample = NULL
         }
 
-        tdt = tdt[rowSums(is.na(tdt[, c('count', 'eligible', covariates), with = FALSE]))==0,]
+        tdt = tdt[!unusable,]
 
         if (nrow(tdt)==0){
-            stop('Error: No rows with non NA counts, eligible, and covariates')
+            stop('Error: No rows with non NA, finite counts, eligible, and covariates')
         }
 
         if (!is.null(subsample)){
@@ -1007,6 +1018,14 @@ score.hypotheses = function(hypotheses, covariates = names(values(hypotheses)), 
     M[, 'eligible'] = log(M[, 'eligible'])
     res$count.pred = exp(M %*% c(coef[('(Intercept)')], 1, coef[colnames(M)[-c(1:2)]]))
     res$count.pred.density = res$count.pred / res$eligible
+
+    ## hypotheses that could not enter the model have no meaningful predicted
+    ## count: blank it, otherwise an Inf covariate makes exp() overflow to Inf and
+    ## the hypothesis is scored as spuriously significant (issue #22)
+    if (!is.null(unusable) && any(unusable)){
+        res$count.pred[unusable] = NA
+        res$count.pred.density[unusable] = NA
+    }
     res$count.density = res$count / res$eligible
 
     ## compute "randomized" p values (since dealing with counts data / discrete distributions
